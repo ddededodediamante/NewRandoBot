@@ -3,7 +3,7 @@ const { createCanvas, loadImage, ImageData } = require("@napi-rs/canvas");
 const {
   GIFEncoder: createGifEncoder,
   quantize,
-  applyPalette,
+  applyPalette
 } = require("gifenc");
 const sharp = require("sharp");
 
@@ -11,20 +11,22 @@ if (typeof document === "undefined") {
   global.document = {
     createElement: () => {
       return createCanvas(100, 100);
-    },
+    }
   };
 }
 
-const MAX_OUTPUT_FRAMES = 30;
-const MAX_OUTPUT_DIMENSION = 480;
+const maxInputDimension = 480;
+const maxOutputDimension = 480;
+const maxOutputFrames = 30;
+const paletteSize = 64;
 
 function scaleDimensions(width, height) {
   const longest = Math.max(width, height);
-  if (longest <= MAX_OUTPUT_DIMENSION) return { width, height };
-  const scale = MAX_OUTPUT_DIMENSION / longest;
+  if (longest <= maxInputDimension) return { width, height };
+  const scale = maxInputDimension / longest;
   return {
     width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale)),
+    height: Math.max(1, Math.round(height * scale))
   };
 }
 
@@ -35,42 +37,44 @@ async function decodeGifFrames(buffer) {
   const delays = meta.delay ?? [];
   const { width, height } = scaleDimensions(
     meta.width,
-    meta.pageHeight ?? meta.height,
+    meta.pageHeight ?? meta.height
   );
+
+  const decodeCanvas = createCanvas(width, height);
+  const decodeCtx = decodeCanvas.getContext("2d");
+  let decodedIndex = -1;
 
   const frames = [];
   for (let i = 0; i < pageCount; i++) {
     frames.push({
       index: i,
-      _canvas: null,
       frameInfo: {
         width,
         height,
-        delay: (delays[i] ?? 50) / 10,
+        delay: (delays[i] ?? 50) / 10
       },
       async getImage() {
-        if (!this._canvas) {
+        if (decodedIndex !== this.index) {
           const { data } = await sharp(buffer, {
             animated: true,
             page: this.index,
-            pages: 1,
+            pages: 1
           })
             .ensureAlpha()
             .resize({ width, height, fit: "fill" })
             .raw()
             .toBuffer({ resolveWithObject: true });
 
-          const imageData = new ImageData(
-            new Uint8ClampedArray(data),
-            width,
-            height,
+          const pixels = new Uint8ClampedArray(
+            data.buffer,
+            data.byteOffset,
+            width * height * 4
           );
-          const canvas = createCanvas(width, height);
-          canvas.getContext("2d").putImageData(imageData, 0, 0);
-          this._canvas = canvas;
+          decodeCtx.putImageData(new ImageData(pixels, width, height), 0, 0);
+          decodedIndex = this.index;
         }
-        return this._canvas;
-      },
+        return decodeCanvas;
+      }
     });
   }
 
@@ -104,6 +108,15 @@ function createEncoder(width, height) {
   let delay = 0;
   let repeat = 0;
   let palette = null;
+  let wroteFirstFrame = false;
+
+  const scale = Math.min(1, maxOutputDimension / Math.max(width, height));
+  const outWidth = Math.max(1, Math.round(width * scale));
+  const outHeight = Math.max(1, Math.round(height * scale));
+  const needsScale = outWidth !== width || outHeight !== height;
+
+  const scaleCanvas = needsScale ? createCanvas(outWidth, outHeight) : null;
+  const scaleCtx = scaleCanvas ? scaleCanvas.getContext("2d") : null;
 
   return {
     setRepeat(value) {
@@ -117,12 +130,24 @@ function createEncoder(width, height) {
       delay = ms;
     },
     addFrame(ctx) {
-      const rgba = ctx.getImageData(0, 0, width, height).data;
+      let source = ctx;
+      if (needsScale) {
+        scaleCtx.clearRect(0, 0, outWidth, outHeight);
+        scaleCtx.drawImage(ctx.canvas, 0, 0, outWidth, outHeight);
+        source = scaleCtx;
+      }
 
-      if (!palette) palette = quantize(rgba, 256);
+      const rgba = source.getImageData(0, 0, outWidth, outHeight).data;
+
+      if (!palette) palette = quantize(rgba, paletteSize);
 
       const index = applyPalette(rgba, palette);
-      gif.writeFrame(index, width, height, { palette, delay, repeat });
+      gif.writeFrame(index, outWidth, outHeight, {
+        palette: wroteFirstFrame ? null : palette,
+        delay,
+        repeat
+      });
+      wroteFirstFrame = true;
     },
     finish() {
       gif.finish();
@@ -131,8 +156,8 @@ function createEncoder(width, height) {
       getData() {
         const view = gif.bytesView();
         return Buffer.from(view.buffer, view.byteOffset, view.byteLength);
-      },
-    },
+      }
+    }
   };
 }
 
@@ -143,7 +168,7 @@ async function rainbow(buffer, isGif) {
   const height = isGif ? frames[0].frameInfo.height : frames.height;
 
   const sourceFramesLength = Array.isArray(frames) ? frames.length : 30;
-  const framesLength = Math.min(sourceFramesLength, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(sourceFramesLength, maxOutputFrames);
 
   const encoder = createEncoder(width, height);
   encoder.setDelay(isGif ? 0 : 60);
@@ -210,7 +235,7 @@ async function boykisser(buffer, isGif) {
       0,
       0,
       spriteWidth,
-      spriteHeight,
+      spriteHeight
     );
 
     ctx.drawImage(frame, 236, 16, 61, 31);
@@ -256,7 +281,7 @@ async function thanosReactThisMan(buffer, isGif) {
       0,
       0,
       spriteWidth,
-      spriteHeight,
+      spriteHeight
     );
 
     ctx.drawImage(frame, 211, 26, 77, 61);
@@ -270,7 +295,7 @@ async function thanosReactThisMan(buffer, isGif) {
 
 async function scaryAttack(buffer, isGif) {
   const spriteImage = await loadImage(
-    toValidPath("../images/scary-attack.png"),
+    toValidPath("../images/scary-attack.png")
   );
   const spriteWidth = 240;
   const spriteHeight = 300;
@@ -288,7 +313,7 @@ async function scaryAttack(buffer, isGif) {
   const ctx = canvas.getContext("2d", { alpha: false });
 
   const positions = JSON.parse(
-    "[[195, -72],[195, -72],[191, -65],[189, -63],[188, -61],[187, -58],[185, -54],[182, -49],[180, -47],[178, -42],[174, -36],[173, -34],[172, -30],[170, -28],[167, -23],[165, -19],[162, -12],[159, -7],[157, -4],[156, 0],[155, 1],[152, 25],[150, 70],[149, 100],[146, 119],[146, 120],[144, 120],[143, 120],[142, 120],[140, 120],[137, 120],[135, 120],[134, 121],[134, 121],[132, 122],[131, 122],[129, 122],[127, 122],[127, 122],[126, 122],[124, 122],[122, 122],[119, 123],[118, 124],[112, 126],[108, 127],[104, 128],[96, 132],[86, 134],[81, 137],[75, 140],[73, 141],[71, 142],[70, 142],[66, 144],[64, 145],[64, 146],[63, 137],[69, 116],[67, 120],[64, 124],[57, 131],[52, 136],[49, 140],[49, 140]]",
+    "[[195, -72],[195, -72],[191, -65],[189, -63],[188, -61],[187, -58],[185, -54],[182, -49],[180, -47],[178, -42],[174, -36],[173, -34],[172, -30],[170, -28],[167, -23],[165, -19],[162, -12],[159, -7],[157, -4],[156, 0],[155, 1],[152, 25],[150, 70],[149, 100],[146, 119],[146, 120],[144, 120],[143, 120],[142, 120],[140, 120],[137, 120],[135, 120],[134, 121],[134, 121],[132, 122],[131, 122],[129, 122],[127, 122],[127, 122],[126, 122],[124, 122],[122, 122],[119, 123],[118, 124],[112, 126],[108, 127],[104, 128],[96, 132],[86, 134],[81, 137],[75, 140],[73, 141],[71, 142],[70, 142],[66, 144],[64, 145],[64, 146],[63, 137],[69, 116],[67, 120],[64, 124],[57, 131],[52, 136],[49, 140],[49, 140]]"
   );
 
   for (let i = 0; i < spriteCount; i++) {
@@ -307,7 +332,7 @@ async function scaryAttack(buffer, isGif) {
       0,
       0,
       spriteWidth,
-      spriteHeight,
+      spriteHeight
     );
 
     ctx.drawImage(frame, ...positions[i], 87, 96);
@@ -327,7 +352,7 @@ async function compress(buffer, isGif) {
   const width = Math.max(1, frames[0].frameInfo.width / 2);
   const height = Math.max(1, frames[0].frameInfo.height / 2);
 
-  const framesLength = Math.min(frames.length, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(frames.length, maxOutputFrames);
 
   const encoder = createEncoder(width, height);
   encoder.setRepeat(0);
@@ -358,7 +383,7 @@ async function waveDistortAnimated(buffer, isGif) {
   const height = isGif ? frames[0].frameInfo.height : frames.height;
 
   const sourceFramesLength = Array.isArray(frames) ? frames.length : 30;
-  const framesLength = Math.min(sourceFramesLength, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(sourceFramesLength, maxOutputFrames);
 
   const encoder = createEncoder(width, height);
   encoder.setDelay(isGif ? 0 : 40);
@@ -369,6 +394,11 @@ async function waveDistortAnimated(buffer, isGif) {
 
   const amplitude = 10;
   const frequency = 0.05;
+
+  const outputCanvas = createCanvas(width, height);
+  const outputCtx = outputCanvas.getContext("2d", { alpha: false });
+  const density = outputCtx.createImageData(width, height);
+  const dst = density.data;
 
   for (let i = 0; i < framesLength; i++) {
     ctx.clearRect(0, 0, width, height);
@@ -382,17 +412,14 @@ async function waveDistortAnimated(buffer, isGif) {
     const imageData = ctx.getImageData(0, 0, width, height);
     const src = imageData.data;
 
-    const outputCanvas = createCanvas(width, height);
-    const outputCtx = outputCanvas.getContext("2d", { alpha: false });
-    const density = outputCtx.createImageData(width, height);
-    const dst = density.data;
+    dst.fill(0);
 
     const phaseOffset = (i / framesLength) * 2 * Math.PI;
     const stride = width * 4;
 
     for (let y = 0; y < height; y++) {
       const offsetX = Math.round(
-        Math.sin(y * frequency + phaseOffset) * amplitude,
+        Math.sin(y * frequency + phaseOffset) * amplitude
       );
       const rowStart = y * stride;
 
@@ -402,14 +429,14 @@ async function waveDistortAnimated(buffer, isGif) {
         const count = (width - offsetX) * 4;
         dst.set(
           src.subarray(rowStart, rowStart + count),
-          rowStart + offsetX * 4,
+          rowStart + offsetX * 4
         );
       } else {
         const start = -offsetX;
         const count = (width - start) * 4;
         dst.set(
           src.subarray(rowStart + start * 4, rowStart + start * 4 + count),
-          rowStart,
+          rowStart
         );
       }
     }
@@ -430,7 +457,7 @@ async function violentSquish(buffer, isGif) {
   const width = isGif ? frames[0].frameInfo.width : frames.width;
   const height = isGif ? frames[0].frameInfo.height : frames.height;
   const sourceFramesLength = Array.isArray(frames) ? frames.length : 20;
-  const framesLength = Math.min(sourceFramesLength, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(sourceFramesLength, maxOutputFrames);
 
   const encoder = createEncoder(width, height);
   encoder.setDelay(isGif ? 0 : 30);
@@ -473,7 +500,7 @@ async function rotate(buffer, isGif) {
   const width = isGif ? frames[0].frameInfo.width : frames.width;
   const height = isGif ? frames[0].frameInfo.height : frames.height;
   const sourceFramesLength = Array.isArray(frames) ? frames.length : 30;
-  const framesLength = Math.min(sourceFramesLength, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(sourceFramesLength, maxOutputFrames);
 
   const encoder = createEncoder(width, height);
   encoder.setDelay(isGif ? 0 : 50);
@@ -515,7 +542,7 @@ async function rotateCounterclockwise(buffer, isGif) {
   const width = isGif ? frames[0].frameInfo.width : frames.width;
   const height = isGif ? frames[0].frameInfo.height : frames.height;
   const sourceFramesLength = Array.isArray(frames) ? frames.length : 30;
-  const framesLength = Math.min(sourceFramesLength, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(sourceFramesLength, maxOutputFrames);
 
   const encoder = createEncoder(width, height);
   encoder.setDelay(isGif ? 0 : 50);
@@ -565,7 +592,7 @@ async function shuffle(buffer, isGif) {
     [order[i], order[j]] = [order[j], order[i]];
   }
 
-  const framesLength = Math.min(order.length, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(order.length, maxOutputFrames);
 
   const encoder = createEncoder(width, height);
   encoder.setDelay(0);
@@ -595,7 +622,7 @@ async function heartbeat(buffer, isGif) {
   const height = isGif ? frames[0].frameInfo.height : frames.height;
 
   const sourceFramesLength = Array.isArray(frames) ? frames.length : 30;
-  const framesLength = Math.min(sourceFramesLength, MAX_OUTPUT_FRAMES);
+  const framesLength = Math.min(sourceFramesLength, maxOutputFrames);
 
   const heartbeatScale = (i) => {
     const t = i / (framesLength - 1);
@@ -648,7 +675,7 @@ async function heartbeat(buffer, isGif) {
 
 async function getThisManA(buffer, isGif) {
   const spriteImage = await loadImage(
-    toValidPath("../images/get-this-man-a.png"),
+    toValidPath("../images/get-this-man-a.png")
   );
   const spriteWidth = 485;
   const spriteHeight = 200;
@@ -681,7 +708,7 @@ async function getThisManA(buffer, isGif) {
       0,
       0,
       spriteWidth,
-      spriteHeight,
+      spriteHeight
     );
 
     ctx.drawImage(frame, 319, 157, 68, 33);
@@ -695,7 +722,7 @@ async function getThisManA(buffer, isGif) {
 
 async function notVeryOfYou(buffer, isGif) {
   const spriteImage = await loadImage(
-    toValidPath("../images/not-very-of-you.png"),
+    toValidPath("../images/not-very-of-you.png")
   );
   const spriteWidth = 498;
   const spriteHeight = 377;
@@ -728,7 +755,7 @@ async function notVeryOfYou(buffer, isGif) {
       0,
       0,
       spriteWidth,
-      spriteHeight,
+      spriteHeight
     );
 
     ctx.drawImage(frame, 236, 24.5, 106, 47.5);
@@ -753,5 +780,5 @@ module.exports = {
   scaryAttack,
   heartbeat,
   getThisManA,
-  notVeryOfYou,
+  notVeryOfYou
 };
