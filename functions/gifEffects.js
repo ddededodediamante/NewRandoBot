@@ -726,7 +726,7 @@ async function notVeryOfYou(buffer, isGif) {
   );
   const spriteWidth = 498;
   const spriteHeight = 377;
-  const spriteCount = 57;
+  const spriteCount = 29;
 
   const frames = await loadFrames(buffer, isGif);
 
